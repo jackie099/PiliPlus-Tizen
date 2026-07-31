@@ -31,6 +31,20 @@ abstract final class VideoUtils {
       return urls.first;
     }
 
+    // Prefer a url Bilibili ALREADY issued for the selected CDN over rewriting
+    // another url's host: it carries that CDN's own signature, and for akamai
+    // an `hdnts` edge token host-rewriting cannot reproduce.
+    // See docs/cdn-akamai-hdnts.md.
+    final selectedHost = defaultCDNService.host;
+    if (selectedHost != null && !(isAudio && disableAudioCDN)) {
+      for (final url in urls) {
+        if (url.startsWith('https://$selectedHost/') ||
+            url.startsWith('http://$selectedHost/')) {
+          return url;
+        }
+      }
+    }
+
     String? mcdnTf;
     String? mcdnUpgcxcode;
 

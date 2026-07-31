@@ -48,6 +48,12 @@ this repo (`~/projects/tizen/bilibili-referer-patch/`); the pub-cache helper was
 `unzip -p build/tizen/tpk/*.tpk lib/libdash.so | sha1sum`. The pub-cache
 checkout is shared with the Dailymotion app, which must stay on stock libdash.
 
+Not every VOD `403` is this, though — **rule the Referer out before chasing it**.
+With the CDN setting on akamai the request is denied at the Akamai edge
+(`Server: AkamaiGHost`, byte-identical with and without the header) because that
+host needs an `hdnts` token the app cannot mint. Same spinner, same
+`Streaming connection failed`, unrelated cause: `docs/cdn-akamai-hdnts.md`.
+
 **(ii) The manifest must be `<SegmentList>`-shaped, never `<SegmentBase
 indexRange>`.** Samsung's closed `GstDashSrc` routes the on-demand single-blob
 `SegmentBase` shape through an appsrc-style push path it does not implement
