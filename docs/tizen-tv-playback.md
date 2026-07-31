@@ -37,23 +37,29 @@ byte itself. **Zero media bytes pass through Dart.**
 
 Two non-obvious constraints make it work — and both are load-bearing:
 
-**(i) The Referer-patched `libdash.so`.** The Bilibili video CDN returns `403`
-without `Referer: https://www.bilibili.com`, and the adaptive engine ignores
-`httpHeaders` (it honors only User-Agent and Cookie, and only via
-`streamingProperty` — `avplay_media_player.dart:312-330`). The Referer is
-therefore injected by a **binary patch to the bundled `libdash.so`**
-(patched sha1 `e92e2d89…`, stock `0823879e…`). The patch tooling lives outside
-this repo (`~/projects/tizen/bilibili-referer-patch/`); the pub-cache helper was
-`tool/tizen-libdash-patch/patch_pubcache_libdash.sh`. Verify before installing:
-`unzip -p build/tizen/tpk/*.tpk lib/libdash.so | sha1sum`. The pub-cache
-checkout is shared with the Dailymotion app, which must stay on stock libdash.
+**(i) The Referer, CRLF-smuggled through the user-agent.** The Bilibili video
+CDN returns `403` without `Referer: https://www.bilibili.com`, and the adaptive
+engine drops `httpHeaders` — it honors only User-Agent and Cookie, and only via
+`streamingProperty`. So the Referer is appended to the user-agent behind a `\r\n`
+(`avplay_media_player.dart:313-326`); nothing on the path escapes or validates
+that value, so the CDN's parser reads it as two headers. **No patched binary is
+involved —
+a fresh clone builds a playable TPK.** Verified by control test: strip the
+concatenation and every VOD hangs on the spinner forever.
+
+Full mechanism, the static-analysis evidence behind it (libdash contains no
+`CURLOPT_REFERER` call and no `referer` string — nor does any other bundled
+Samsung library), and the constraints that must not be "simplified":
+**`docs/tizen-libdash-referer.md`**.
 
 **(ii) The manifest must be `<SegmentList>`-shaped, never `<SegmentBase
 indexRange>`.** Samsung's closed `GstDashSrc` routes the on-demand single-blob
-`SegmentBase` shape through an appsrc-style push path it does not implement
-(device log: `signal 'need-data-video' is invalid for instance of type
-'GstDashSrc'`); buffers reach the demuxer pads before the mandatory
-`stream-start → caps → segment` events and prepare never completes. So
+`SegmentBase` shape through an appsrc-style push path it does not implement;
+buffers reach the demuxer pads before the mandatory
+`stream-start → caps → segment` events and prepare never completes. (The
+`signal 'need-data-video' is invalid for instance of type 'GstDashSrc'` line was
+once read as this shape's signature — it is **not**. It shows up on successful
+`SegmentList` opens too; see the red-herring note in §4.) So
 `_writeSegmentList()` (`bili_dash_proxy.dart:1079-1103`) parses the stream's own
 `sidx` (`_parseSidx`, `:873`) and enumerates every internal `moof`+`mdat`
 fragment as an explicit `<SegmentURL mediaRange>` plus a `<SegmentTimeline>` in
@@ -80,7 +86,7 @@ itself a race, removing this guard produces the classic misleading symptom
 "some videos work, changing CDN sometimes helps".
 
 **Minimal working stack, verified by stripping each patch on-device: exactly
-those two artifacts — the `libdash` Referer patch and the Dart guard.** Proven
+those two things — the smuggled Referer and the Dart guard.** Proven
 UNNECESSARY and removed: the `libgstmmhttpsrc` Referer patch, the
 `libtracksource_tvplus` NULL-guard, the `libgsthttpdemux` codec_data patch, the
 `plusplayer.ini use_new_http_demuxer:true` flag, and the entire `durl`
@@ -287,10 +293,10 @@ techniques silently return nothing rather than failing loudly.
   conclude "no playback" from a screenshot — ask the human in front of the TV.**
 - **`sdb shell` is blocked** (`intershell_support:disabled`), and
   `sdb pull /usr/lib/...` is path-blocked. So `/proc/<pid>/maps` checks and
-  pulling firmware libs for inspection are unavailable; verify the shipped
-  `libdash.so` from the **tpk** before install
-  (`unzip -p build/tizen/tpk/*.tpk lib/libdash.so | sha1sum`), not from the
-  device.
+  pulling firmware libs for inspection are unavailable. Inspect the bundled
+  Samsung libs from the pub-cache copy or from the **tpk**
+  (`unzip -p build/tizen/tpk/*.tpk lib/libdash.so`), never from the device — that
+  copy is also what static analysis in §1a(i) was done against.
 - **To read state inside a native lib, inject `g_log(G_LOG_LEVEL_CRITICAL, …)`
   into a throwaway binary patch.** It writes to stderr unconditionally and is
   captured by `flutter-tizen run`. `GST_DEBUG`-style logging yields
@@ -304,6 +310,14 @@ techniques silently return nothing rather than failing loudly.
   `gst_mini_object_copy(NULL)` ordering was chased for hours before a diff proved
   it **byte-identical on a working and a failing open**. When a log pattern
   appears on both, it is not the cause. Diff working-vs-failing before theorizing.
+  The confirmed-benign set, all observed on a **playing** VOD: `Sticky event
+  misordering (caps before stream-start / segment before caps)`,
+  `gst_mini_object_copy|unref: assertion 'mini_object != NULL' failed`,
+  `gst_caps_get_structure: assertion 'GST_IS_CAPS (caps)' failed`,
+  `signal 'need-data-video|audio' is invalid for instance of type 'GstDashSrc'`,
+  `Got data flow before stream-start|segment event`, and — after `dispose player`
+  — `pad has no probe with id 1|2`. `PlatformException(SetVolume|Pause)` is also
+  expected: it is the §1a(iii) preroll race, caught and published on purpose.
 
 ---
 
@@ -333,7 +347,14 @@ preserved here so nobody rebuilds it):
 ever applied to the remux (`streamingProperty` is built only when `adaptive`, and
 live is never adaptive).
 
-**Kept deliberately:** `tool/tizen-libdash-patch/patch_pubcache_libdash.sh`. That
-is NOT failed-experiment debt — the working VOD DASH path still requires the
-Referer-patched `libdash.so`, and this script is the only in-repo record of how
-to reproduce a working build.
+**Kept deliberately:** the `[UA+REFERER]` `debugPrint` in
+`avplay_media_player.dart` — like `[LIVE-PROG] init+burst`, it looks like
+leftover spike logging, but with dlog disabled it is the only confirmation that
+the smuggled Referer reached PlusPlayer. First thing to check if VOD 403s again.
+
+**Kept, superseded:** `tool/tizen-libdash-patch/patch_pubcache_libdash.sh`. It
+is no longer part of any build — §1a(i) replaced it, and the pub-cache no longer
+has to be mutated — but it remains the record of how VOD playback used to be made
+to work, and its header comments turned out to be load-bearing *evidence* in
+diagnosing this. See the lineage note in
+`docs/tizen-native-lib-forensics.md` §6.

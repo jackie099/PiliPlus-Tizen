@@ -257,7 +257,7 @@ class AvplayMediaPlayer implements AbstractMediaPlayer {
     // Dual-stream (separate video + audio) plays natively as ZERO-BYTE DASH: the
     // proxy serves only a ~2KB synthetic MPD with real CDN `<BaseURL>`s and the
     // adaptive (PlusPlayer) engine fetches the segments directly — the Referer
-    // comes from the patched `libdash`.
+    // rides along inside the streamingProperty user-agent (see below).
     final bool nativeDash = effective.hasSeparateAudio;
 
     // Live plays as a PROGRESSIVE concat on the CAPI (general) engine. Bilibili's
@@ -310,19 +310,41 @@ class AvplayMediaPlayer implements AbstractMediaPlayer {
       httpHeaders['Cookie'] = cookie;
     }
 
+    // The Referer, CRLF-smuggled through the user-agent — load-bearing, not a
+    // stray hack. Without it Bilibili's CDN 403s every segment and VOD hangs on
+    // the spinner forever, and no other channel in this stack can carry a
+    // Referer. Mechanism and evidence: docs/tizen-libdash-referer.md.
+    //
+    // SAFETY: `_referer` is the compile-time constant `HttpString.baseUrl`. Never
+    // build this from user- or network-supplied text — that is header injection.
+    String? adaptiveUserAgent = _userAgent;
+    if (adaptiveUserAgent != null &&
+        adaptiveUserAgent.isNotEmpty &&
+        _referer != null &&
+        _referer!.isNotEmpty) {
+      adaptiveUserAgent = '$adaptiveUserAgent\r\nReferer: ${_referer!}';
+    }
+
     // The adaptive-streaming (PlusPlayer) engine ignores httpHeaders and honors
-    // only Cookie / User-Agent, and only via streamingProperty; for VOD DASH the
-    // Referer is injected by the patched libdash. Everything on the general
-    // engine (live-progressive, `/direct` byte-pump) gets its headers from the
-    // proxy relay instead, so it needs no streamingProperty at all.
+    // only Cookie / User-Agent, and only via streamingProperty. Everything on the
+    // general engine (live-progressive, `/direct` byte-pump) gets its headers
+    // from the proxy relay instead, so it needs no streamingProperty at all.
     final Map<StreamingPropertyType, String>? streamingProperty = adaptive
         ? <StreamingPropertyType, String>{
-            if (_userAgent != null && _userAgent!.isNotEmpty)
-              StreamingPropertyType.userAgent: _userAgent!,
+            if (adaptiveUserAgent != null && adaptiveUserAgent.isNotEmpty)
+              StreamingPropertyType.userAgent: adaptiveUserAgent,
             if (cookie != null && cookie.isNotEmpty)
               StreamingPropertyType.cookie: cookie,
           }
         : null;
+
+    if (adaptive) {
+      // Not leftover spike logging: dlog is disabled in retail firmware, so this
+      // is the only confirmation the Referer reached PlusPlayer. It stays.
+      debugPrint(
+        '[UA+REFERER] ${adaptiveUserAgent?.replaceAll('\r', r'\r').replaceAll('\n', r'\n')}',
+      );
+    }
 
     final VideoPlayerController controller = VideoPlayerController.network(
       url,

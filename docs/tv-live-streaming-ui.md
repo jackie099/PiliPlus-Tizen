@@ -36,7 +36,8 @@ Bilibili's live formats (see `docs/tizen-tv-playback.md`) settled the approach:
   is served from a CDN host (`ov-gotcha207`) that does **not** enforce Referer
   anti-hotlinking — verified 200/206 with *and* without Referer across every quality
   tier (80–10000) and multiple rooms. FLV's host *does* enforce it (403 at some tiers),
-  which is why VOD needed the libdash patch; live fMP4 needs **none**.
+  which is why VOD has to smuggle a Referer through the user-agent
+  (`docs/tizen-tv-playback.md` §1a(i)); live fMP4 needs **none**.
 
 Routing the CDN m3u8 straight to the adaptive (PlusPlayer) engine as native HLS was
 tried first and **does not work** — `libgsthls` is version-skewed against this
