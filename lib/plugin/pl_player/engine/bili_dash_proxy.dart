@@ -15,8 +15,9 @@ import 'package:PiliPlus/plugin/pl_player/engine/abstract_media_player.dart';
 ///    `<BaseURL>`s are the REAL Bilibili CDN urls, so the native adaptive
 ///    (PlusPlayer) engine fetches every segment DIRECTLY — only this ~2KB
 ///    manifest travels over loopback, and the CDN's mandatory
-///    `Referer: https://www.bilibili.com` is supplied by a Referer-patched
-///    `libdash.so`, not by Dart (ZERO media bytes through Dart). Each
+///    `Referer: https://www.bilibili.com` rides along CRLF-smuggled inside the
+///    streamingProperty user-agent, not sent by Dart (ZERO media bytes through
+///    Dart) — see `avplay_media_player.dart` and docs §1a(i). Each
 ///    `Representation` carries a `<SegmentList>` enumerating the file's internal
 ///    fragments as byte ranges parsed from its `sidx` (see [_writeSegmentList]
 ///    for why the Samsung engine requires the enumerated shape), plus
@@ -677,8 +678,8 @@ class BiliDashProxy {
 
   /// Build a minimal static DASH manifest whose `BaseURL`s are the REAL Bilibili
   /// CDN urls, so the native adaptive engine fetches every segment directly and
-  /// only this ~2KB manifest travels over loopback (Referer comes from the
-  /// patched libdash). The `Representation`s carry the SELECTED stream's REAL
+  /// only this ~2KB manifest travels over loopback (Referer rides in the
+  /// smuggled user-agent). The `Representation`s carry the SELECTED stream's REAL
   /// codec / dimensions ([DashStreamMeta]); any field the metadata omits falls
   /// back to a safe AVC/AAC-shaped default so the manifest stays valid. Each
   /// stream's internal fragments are enumerated as a `<SegmentList>` of byte
@@ -846,7 +847,7 @@ class BiliDashProxy {
   /// bootstraps the pad events correctly. `SegmentList` is that same enumerated
   /// machinery applied to Bilibili's single-file layout: each `mediaRange` is a
   /// plain HTTP Range request the engine issues STRAIGHT against the CDN
-  /// `BaseURL` (Referer via the patched libdash; zero media bytes through
+  /// `BaseURL` (Referer via the smuggled user-agent; zero media bytes through
   /// Dart).
   ///
   /// Without a usable index ([_SidxIndex.leaf] false, zero refs, or no sidx at
