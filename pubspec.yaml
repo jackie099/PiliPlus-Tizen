@@ -83,10 +83,10 @@ dependencies:
     git:
       url: https://github.com/bggRGjQaUbCoE/extended_nested_scroll_view.git
       ref: mod
-  file_picker:
-    git:
-      url: https://github.com/bggRGjQaUbCoE/flutter_file_picker.git
-      ref: dev
+  # Was: git dep on bggRGjQaUbCoE/flutter_file_picker (ref dev, 12.0.0-beta.7).
+  # That repo was deleted (404), breaking `pub get` on a fresh clone. Upstream
+  # PiliPlus has itself moved to the released pub.dev package; matching it.
+  file_picker: ^12.0.0
   fixnum: ^1.1.1
   fl_chart: ^1.0.0
   flex_seed_scheme: ^4.0.1
